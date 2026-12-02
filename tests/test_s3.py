@@ -1,5 +1,10 @@
 import os
 import glob
+from threading import get_ident
+from unittest.mock import Mock
+
+import pytest
+
 from . import conftest
 
 
@@ -84,3 +89,63 @@ def test_s3_upload_download(s3_client):
         os.remove(downloaded_file)
 
     os.rmdir(local_download_path)
+
+
+def test_delete_objects_batches_at_s3_limit():
+    from calcloud import s3
+
+    client = Mock()
+    client.delete_objects.return_value = {"Errors": []}
+    paths = [f"s3://bucket/messages/clean-{i}" for i in range(1001)]
+
+    s3.delete_objects(paths, client=client)
+
+    assert client.delete_objects.call_count == 2
+    batches = [call.kwargs["Delete"]["Objects"] for call in client.delete_objects.call_args_list]
+    first_batch, second_batch = batches
+    assert len(first_batch) == 1000
+    assert len(second_batch) == 1
+    assert first_batch[0] == {"Key": "messages/clean-0"}
+    assert second_batch[0] == {"Key": "messages/clean-1000"}
+
+
+def test_delete_objects_runs_batches_on_calling_thread():
+    from calcloud import s3
+
+    client = Mock()
+    caller_thread = get_ident()
+    threads = []
+
+    def delete_batch(**kwargs):
+        threads.append(get_ident())
+        return {}
+
+    client.delete_objects.side_effect = delete_batch
+    s3.delete_objects((f"s3://bucket/messages/{i}" for i in range(2000)), client=client)
+    assert client.delete_objects.call_count == 2
+    assert threads == [caller_thread, caller_thread]
+
+
+def test_delete_objects_flushes_batches_when_bucket_changes():
+    from calcloud import s3
+
+    client = Mock()
+    client.delete_objects.return_value = {}
+
+    s3.delete_objects(["s3://first/a", "s3://second/b"], client=client)
+
+    calls = client.delete_objects.call_args_list
+    assert [call.kwargs["Bucket"] for call in calls] == ["first", "second"]
+    assert [call.kwargs["Delete"]["Objects"] for call in calls] == [[{"Key": "a"}], [{"Key": "b"}]]
+
+
+def test_delete_objects_surfaces_per_object_errors():
+    from calcloud import s3
+
+    client = Mock()
+    client.delete_objects.return_value = {"Errors": [{"Key": "messages/clean-1", "Code": "AccessDenied"}]}
+
+    with pytest.raises(RuntimeError, match="AccessDenied"):
+        s3.delete_objects((f"s3://bucket/messages/clean-{i}" for i in range(2000)), client=client)
+
+    assert client.delete_objects.call_count == 1

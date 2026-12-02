@@ -252,9 +252,12 @@ Other messages are used to request action:
 
 - clean-ingested :  clean all ipppssoots in state ingested-ipppssoot, i.e. fully completed
 
-- cancel-all, rescue-all, clean-all : shorthand for performing cancel, rescue,
-                          or clean on every ipppssoot which currently has any
-                          associated message.
+- cancel-all, rescue-all : shorthand for performing cancel or rescue on
+                          the applicable jobs or datasets.
+
+- clean-all : directly delete all objects under the inputs/, outputs/, control/,
+              and messages/ prefixes, including messages not associated with a
+              dataset. This does not cancel running jobs.
 
 - broadcast-uuid : use divide and conquer to rapidly output the messages defined in the
                     file body by writing smaller message sublists from many lambdas.

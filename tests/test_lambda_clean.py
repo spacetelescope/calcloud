@@ -1,5 +1,6 @@
 import copy
 import os
+from unittest.mock import patch
 
 import pytest
 
@@ -48,41 +49,74 @@ def test_clean_all_empty(s3_client):
     mess = comm.messages.listl()
     assert "clean-all" in mess
 
-    # check behavior of clean-all on empty messages prefix
+    # clean-all should be safe when there are no datasets to clean
     all_event = conftest.get_message_event("clean-all")
-    with pytest.raises(AssertionError):
-        # broadcast assert a non-empty list
-        clean_handler.lambda_handler(all_event, {})
-    mess = comm.messages.listl()
-    # no more messages
+    clean_handler.lambda_handler(all_event, {})
     common.assert_empty_messages(comm)
+    assert comm.list_s3() == []
 
 
 def test_clean_all_datasets(s3_client):
-    """tests clean-all with datasets present
-    only tests that the proper broadcast message is sent.
-    Actual cleaning is tested in a different unit test"""
+    """clean-all removes dataset artifacts directly without creating broadcast messages."""
 
     # ensure we have an empty messages directory
     comm = io.get_io_bundle()
+    
+    # Add datasets to the messages S3 folder
     datasets, _ = common.setup_diverse_messages(comm)
+    
+    for dataset in datasets:
+        # Add files to the inputs, outputs, and control S3 folders
+        comm.inputs.put(f"{dataset}.tar.gz")
+        comm.outputs.put(f"{dataset}/output.txt")
+        comm.control.put(f"{dataset}/env")
+        
+        # Add a job.json file to the control S3 folder for each dataset
+        comm.xdata.put(dataset, io.get_default_metadata())
 
     # insert the clean-all
     comm.messages.put("clean-all")
 
     # run the lambda
     all_event = conftest.get_message_event("clean-all")
-    clean_handler.lambda_handler(all_event, {})
+    with patch.object(s3_client, "put_object", wraps=s3_client.put_object) as put_object:
+        clean_handler.lambda_handler(all_event, {})
 
-    # make sure clean cleaned up after itself
-    mess = comm.messages.listl()
-    assert "clean-all" not in mess
+    assert comm.list_s3() == []
+    put_object.assert_not_called()
 
-    # there should now be a broadcast message with the clean messages as it's payload
-    broadcast = conftest.get_broadcast(comm)
-    # assert that each dataset has a clean-dataset message in the broadcast payload
-    for dataset in datasets:
-        assert f"clean-{dataset}" in broadcast["messages"]
+
+def test_clean_all_uses_exact_prefixes_and_removes_unrecognized_messages(s3_client):
+    comm = io.get_io_bundle()
+    bucket = conftest.BUCKET
+    target_keys = [
+        "inputs/example.tar.gz",
+        "outputs/example/result.txt",
+        "control/example/job.json",
+        "messages/unrecognized-message",
+        "messages/nested/unknown",
+    ]
+    other_keys = ["inputs-backup/example.tar.gz", "outputs-old/result.txt", "control-backup/job.json", "other/file"]
+    for key in target_keys + other_keys:
+        s3_client.put_object(Bucket=bucket, Key=key, Body=b"")
+    comm.messages.put("clean-all")
+
+    clean_handler.lambda_handler(conftest.get_message_event("clean-all"), {})
+
+    remaining = {obj["Key"] for obj in s3_client.list_objects_v2(Bucket=bucket).get("Contents", [])}
+    assert remaining == set(other_keys)
+
+
+def test_clean_all_deletes_multiple_pages(s3_client):
+    comm = io.get_io_bundle()
+    bucket = conftest.BUCKET
+    for i in range(1001):
+        s3_client.put_object(Bucket=bucket, Key=f"messages/unknown-{i:04d}", Body=b"")
+    comm.messages.put("clean-all")
+
+    clean_handler.lambda_handler(conftest.get_message_event("clean-all"), {})
+
+    assert s3_client.list_objects_v2(Bucket=bucket, Prefix="messages/").get("KeyCount") == 0
 
 
 def test_clean_ingested_empty(s3_client):
