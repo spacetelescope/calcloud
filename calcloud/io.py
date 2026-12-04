@@ -565,7 +565,7 @@ class MessageIo(YamlIo):
         >>> comm.messages.delete("all")
         """
         messages = self.list(message_types)
-        # need to use "-".join() to esure that MVM dataset names (e.g. skycell-p0797x14y06) stay intact
+        # need to use "-".join() to ensure that MVM dataset names (e.g. skycell-p0797x14y06) stay intact
         messages = ["-".join(msg.split("-")[1:]) for msg in messages]
         messages = [msg.split(".")[0] for msg in messages]
         return sorted(set(messages))
