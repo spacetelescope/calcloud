@@ -840,6 +840,7 @@ class IoBundle:
             path
             for branch in (self.inputs, self.outputs, self.control, self.messages)
             for path in s3.list_objects(branch.s3_path + "/", client=self.client, max_objects=None)
+            if path != branch.s3_path + "/"
         )
         s3.delete_objects(paths, client=self.client)
 
