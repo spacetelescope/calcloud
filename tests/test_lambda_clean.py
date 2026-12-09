@@ -61,16 +61,16 @@ def test_clean_all_datasets(s3_client):
 
     # ensure we have an empty messages directory
     comm = io.get_io_bundle()
-    
+
     # Add datasets to the messages S3 folder
     datasets, _ = common.setup_diverse_messages(comm)
-    
+
     for dataset in datasets:
         # Add files to the inputs, outputs, and control S3 folders
         comm.inputs.put(f"{dataset}.tar.gz")
         comm.outputs.put(f"{dataset}/output.txt")
         comm.control.put(f"{dataset}/env")
-        
+
         # Add a job.json file to the control S3 folder for each dataset
         comm.xdata.put(dataset, io.get_default_metadata())
 
