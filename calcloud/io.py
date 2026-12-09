@@ -843,6 +843,58 @@ class IoBundle:
         )
         s3.delete_objects(paths, client=self.client)
 
+    def clean_ingested(self):
+        """Clean valid ingested datasets, preserving markers until cleanup succeeds.
+
+        Invalid markers are logged and left untouched.
+        """
+        ingested_prefix = self.messages.s3_path + "/ingested-"
+        datasets = {
+            path[len(ingested_prefix) :]
+            for path in s3.list_objects(ingested_prefix, client=self.client, max_objects=None)
+        }
+        invalid = sorted(dataset for dataset in datasets if not hst.is_dataset_name(dataset))
+        if invalid:
+            logger.warning("Skipping invalid ingested dataset names: %s", invalid)
+            datasets.difference_update(invalid)
+        if not datasets:
+            return
+
+        def dataset_paths():
+            for branch in (self.inputs, self.outputs, self.control):
+                prefix = branch.s3_path + "/"
+                for path in s3.list_objects(prefix, client=self.client, max_objects=None):
+                    name = path[len(prefix) :].split("/", 1)[0]
+                    if branch is self.inputs:
+                        dataset = name.split(".", 1)[0]
+                    else:
+                        dataset = name
+                    if dataset in datasets:
+                        yield path
+
+            prefix = self.messages.s3_path + "/"
+            for path in s3.list_objects(prefix, client=self.client, max_objects=None):
+                name = path[len(prefix) :]
+                message_type, separator, tail = name.partition("-")
+                dataset = tail.split(".", 1)[0]
+                # Don't delete ingested-<dataset> messages here. They are deleted in the main cleanup routine after
+                # we know everything else has been deleted.  This allows for correct behavior if clean-ingested fails
+                # and we need to re-run it.
+                if not separator or message_type not in MESSAGE_TYPES or message_type == "ingested":
+                    continue
+                if dataset not in datasets:
+                    continue
+                message_path = self.messages.path(f"{message_type}-{dataset}")
+                suffixes = ("", "_wait", "_submit", "_proc") if message_type == "clouderror" else ("",)
+                if any(path == message_path + suffix for suffix in suffixes):
+                    yield path
+
+        # Delete all non-ingested messages and associated objects for the specified datasets.
+        s3.delete_objects(dataset_paths(), client=self.client)
+        
+        # Delete the ingested messages.
+        s3.delete_objects((self.messages.path(f"ingested-{dataset}") for dataset in datasets), client=self.client)
+
     def ids(self, prefixes="all"):
         """Return the id associated with every object in any branch of this comm
         bundle.

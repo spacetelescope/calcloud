@@ -250,7 +250,11 @@ Other messages are used to request action:
 
 - clean-ipppssoot : delete all inputs, control, outputs, and messages for ipppssoot
 
-- clean-ingested :  clean all ipppssoots in state ingested-ipppssoot, i.e. fully completed
+- clean-ingested : directly clean dataset artifacts for datasets with an
+                   ingested-dataset message, without broadcasting clean messages.
+                   Malformed ingested message names are logged and left untouched;
+                   cleanup continues for valid datasets. This does not cancel
+                   running jobs.
 
 - cancel-all, rescue-all : shorthand for performing cancel or rescue on
                           the applicable jobs or datasets.

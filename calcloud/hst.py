@@ -3,8 +3,8 @@ import re
 # -----------------------------------------------------------------------------
 
 IPPPSSOOT_RE = re.compile(r"^[IJLOijlo][a-zA-Z0-9]{8,8}$")
-SVM_RE = re.compile(r"[a-zA-Z0-9]{3,4}_[a-zA-Z0-9]{3}_[a-zA-Z0-9]{2}")
-MVM_RE = re.compile(r"skycell-p[0-9]{4}x[0-9]{2}y[0-9]{2}")
+SVM_RE = re.compile(r"^[a-zA-Z0-9]{3,4}_[a-zA-Z0-9]{3}_[a-zA-Z0-9]{2}$")
+MVM_RE = re.compile(r"^skycell-p[0-9]{4}x[0-9]{2}y[0-9]{2}$")
 
 # Note: only ACS, COS, STIS, and WFC3 are initially supported
 IPPPSSOOT_INSTR = {
@@ -44,11 +44,11 @@ def get_dataset_type(dataset):
     dataset type : str
         'ipst', 'svm', or 'mvm'
     """
-    if IPPPSSOOT_RE.match(dataset):
+    if IPPPSSOOT_RE.fullmatch(dataset):
         dataset_type = "ipst"
-    elif SVM_RE.match(dataset) and dataset.split("_")[0] in SVM_INSTRUMENTS:
+    elif SVM_RE.fullmatch(dataset) and dataset.split("_")[0] in SVM_INSTRUMENTS:
         dataset_type = "svm"
-    elif MVM_RE.match(dataset):
+    elif MVM_RE.fullmatch(dataset):
         dataset_type = "mvm"
     else:
         raise ValueError("Invalid dataset name, dataset must be an ipppssoot, SVM, or MVM dataset")
@@ -91,9 +91,9 @@ def is_dataset_name(dataset):
     is_dataset_name : bool
     """
     if (
-        IPPPSSOOT_RE.match(dataset)
-        or (SVM_RE.match(dataset) and dataset.split("_")[0] in SVM_INSTRUMENTS)
-        or MVM_RE.match(dataset)
+        IPPPSSOOT_RE.fullmatch(dataset)
+        or (SVM_RE.fullmatch(dataset) and dataset.split("_")[0] in SVM_INSTRUMENTS)
+        or MVM_RE.fullmatch(dataset)
     ):
         is_dataset_name = True
     else:

@@ -27,9 +27,7 @@ def lambda_handler(event, context):
 
         comm.messages.delete_literal("clean-ingested")  # don't interpret "ingested"
 
-        cleanup_ids = comm.messages.ids("ingested")
-
-        comm.messages.broadcast("clean", cleanup_ids)
+        comm.clean_ingested()
     else:
         logger.info("Cleaning %s", dataset)
         comm.clean(dataset)
