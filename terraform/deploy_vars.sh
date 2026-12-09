@@ -1,5 +1,5 @@
 #! /bin/bash -xu
-export CALCLOUD_VER="feature-CALCLOUD-519"
+export CALCLOUD_VER="feature-CALCLOUD-516-3"
 export CALDP_VER="feature-CALCLOUD-518"
 export CAL_BASE_IMAGE="stsci/caldp:2026.3.1.4-blazingsaddles-py314"
 
