@@ -826,13 +826,7 @@ class IoBundle:
             return
         if isinstance(ids, str):
             ids = [ids]
-        for id in ids:
-            with log.trap_exception():
-                self.reset(id)
-            with log.trap_exception():
-                self.control.delete(id)  # Memory model inputs
-            with log.trap_exception():
-                self.inputs.delete(id)  # Input tarballs
+        self._clean_datasets(set(ids))
 
     def clean_all(self):
         """Delete all objects under the inputs, outputs, control, and messages prefixes."""
@@ -857,13 +851,30 @@ class IoBundle:
         if invalid:
             logger.warning("Skipping invalid ingested dataset names: %s", invalid)
             datasets.difference_update(invalid)
+        self._clean_datasets(datasets, bulk=True)
+
+    def _clean_datasets(self, datasets, *, bulk=False):
         if not datasets:
             return
+
+        markers = set()
+
+        def list_paths(prefix, message_types=None):
+            if bulk:
+                prefixes = [prefix]
+            elif message_types is None:
+                prefixes = (prefix + dataset for dataset in datasets)
+            else:
+                prefixes = (
+                    f"{prefix}{message_type}-{dataset}" for dataset in datasets for message_type in message_types
+                )
+            for listing_prefix in prefixes:
+                yield from s3.list_objects(listing_prefix, client=self.client, max_objects=None)
 
         def dataset_paths():
             for branch in (self.inputs, self.outputs, self.control):
                 prefix = branch.s3_path + "/"
-                for path in s3.list_objects(prefix, client=self.client, max_objects=None):
+                for path in list_paths(prefix):
                     name = path[len(prefix) :].split("/", 1)[0]
                     if branch is self.inputs:
                         dataset = name.split(".", 1)[0]
@@ -873,27 +884,25 @@ class IoBundle:
                         yield path
 
             prefix = self.messages.s3_path + "/"
-            for path in s3.list_objects(prefix, client=self.client, max_objects=None):
+            for path in list_paths(prefix, MESSAGE_TYPES):
                 name = path[len(prefix) :]
                 message_type, separator, tail = name.partition("-")
                 dataset = tail.split(".", 1)[0]
-                # Don't delete ingested-<dataset> messages here. They are deleted in the main cleanup routine after
-                # we know everything else has been deleted.  This allows for correct behavior if clean-ingested fails
-                # and we need to re-run it.
-                if not separator or message_type not in MESSAGE_TYPES or message_type == "ingested":
+                if not separator or message_type not in MESSAGE_TYPES:
                     continue
                 if dataset not in datasets:
                     continue
                 message_path = self.messages.path(f"{message_type}-{dataset}")
                 suffixes = ("", "_wait", "_submit", "_proc") if message_type == "clouderror" else ("",)
                 if any(path == message_path + suffix for suffix in suffixes):
-                    yield path
+                    if message_type in ("clean", "ingested"):
+                        markers.add(path)
+                    else:
+                        yield path
 
-        # Delete all non-ingested messages and associated objects for the specified datasets.
+        # Keep cleanup markers until all other deletions succeed.
         s3.delete_objects(dataset_paths(), client=self.client)
-        
-        # Delete the ingested messages.
-        s3.delete_objects((self.messages.path(f"ingested-{dataset}") for dataset in datasets), client=self.client)
+        s3.delete_objects(markers, client=self.client)
 
     def ids(self, prefixes="all"):
         """Return the id associated with every object in any branch of this comm

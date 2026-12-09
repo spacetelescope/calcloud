@@ -248,7 +248,9 @@ Other messages are used to request action:
 - rescue-ipppssoot : re-submit this job while tracking retries.  if it
                      previously failed due to memory, use a higher memory rung.
 
-- clean-ipppssoot : delete all inputs, control, outputs, and messages for ipppssoot
+- clean-ipppssoot : delete inputs, control, outputs, and messages for exactly that
+                    dataset. Cleanup failures are reported; clean and ingested
+                    markers are retained until other deletions succeed.
 
 - clean-ingested : directly clean dataset artifacts for datasets with an
                    ingested-dataset message, without broadcasting clean messages.

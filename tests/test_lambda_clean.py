@@ -61,16 +61,16 @@ def test_clean_all_datasets(s3_client):
 
     # ensure we have an empty messages directory
     comm = io.get_io_bundle()
-    
+
     # Add datasets to the messages S3 folder
     datasets, _ = common.setup_diverse_messages(comm)
-    
+
     for dataset in datasets:
         # Add files to the inputs, outputs, and control S3 folders
         comm.inputs.put(f"{dataset}.tar.gz")
         comm.outputs.put(f"{dataset}/output.txt")
         comm.control.put(f"{dataset}/env")
-        
+
         # Add a job.json file to the control S3 folder for each dataset
         comm.xdata.put(dataset, io.get_default_metadata())
 
@@ -177,15 +177,16 @@ def test_clean_ingested_datasets(s3_client):
     put_object.assert_not_called()
 
 
-def test_clean_ingested_deletes_multiple_pages(s3_client):
+@pytest.mark.parametrize("message", ["clean-ingested", "clean-ipppssoo1"])
+def test_clean_datasets_deletes_multiple_pages(s3_client, message):
     comm = io.get_io_bundle()
     bucket = conftest.BUCKET
     for i in range(1001):
         s3_client.put_object(Bucket=bucket, Key=f"outputs/ipppssoo1/{i:04d}", Body=b"")
     comm.messages.put("ingested-ipppssoo1")
-    comm.messages.put("clean-ingested")
+    comm.messages.put(message)
 
-    clean_handler.lambda_handler(conftest.get_message_event("clean-ingested"), {})
+    clean_handler.lambda_handler(conftest.get_message_event(message), {})
 
     assert s3_client.list_objects_v2(Bucket=bucket).get("KeyCount") == 0
 
@@ -194,6 +195,7 @@ def test_clean_ingested_preserves_marker_if_deletion_fails(s3_client):
     comm = io.get_io_bundle()
     comm.inputs.put("ipppssoo1.tar.gz")
     comm.messages.put("ingested-ipppssoo1")
+    comm.messages.put("clean-ipppssoo1")
     comm.messages.put("clean-ingested")
     error = {"Errors": [{"Key": "inputs/ipppssoo1.tar.gz", "Code": "AccessDenied"}]}
 
@@ -202,6 +204,7 @@ def test_clean_ingested_preserves_marker_if_deletion_fails(s3_client):
             clean_handler.lambda_handler(conftest.get_message_event("clean-ingested"), {})
 
     assert "ingested-ipppssoo1" in comm.messages.listl("ingested")
+    assert "clean-ipppssoo1" in comm.messages.listl("clean")
     clean_handler.lambda_handler(conftest.get_message_event("clean-ingested"), {})
     assert comm.list_s3() == []
 
@@ -236,6 +239,67 @@ def test_clean_ingested_skips_malformed_marker(s3_client, caplog, include_valid)
     assert "Skipping invalid ingested dataset names" in caplog.text
     assert invalid in caplog.text
     assert "skycell-p0797x14y06.extra" in caplog.text
+
+
+@pytest.mark.parametrize("dataset", ["ipppssoo1", "wfc3_cau_0c", "skycell-p0797x14y06"])
+def test_clean_single_dataset_uses_exact_matches(s3_client, dataset):
+    files_to_delete = [
+        f"inputs/{dataset}.tar.gz",
+        f"outputs/{dataset}/output.txt",
+        f"control/{dataset}/job.json",
+        f"messages/ingested-{dataset}",
+        f"messages/clean-{dataset}",
+        f"messages/processed-{dataset}.trigger",
+        f"messages/clouderror-{dataset}.trigger_wait",
+    ]
+    files_to_keep = [
+        f"inputs/{dataset}-extra.tar.gz",
+        f"outputs/{dataset}-extra/output.txt",
+        f"control/{dataset}-extra/job.json",
+        f"messages/processed-{dataset}-extra.trigger",
+        f"messages/unrecognized-{dataset}",
+    ]
+    for key in files_to_delete + files_to_keep:
+        s3_client.put_object(Bucket=conftest.BUCKET, Key=key, Body=b"")
+
+    with patch.object(s3, "list_objects", wraps=s3.list_objects) as list_objects:
+        clean_handler.lambda_handler(conftest.get_message_event(f"clean-{dataset}"), {})
+
+    remaining = {obj["Key"] for obj in s3_client.list_objects_v2(Bucket=conftest.BUCKET).get("Contents", [])}
+    assert remaining == set(files_to_keep)
+    prefixes = [call.args[0] for call in list_objects.call_args_list]
+    assert prefixes
+    assert all(not prefix.endswith(("/inputs/", "/outputs/", "/control/", "/messages/")) for prefix in prefixes)
+
+
+def test_clean_single_dataset_preserves_markers_on_failure(s3_client):
+    comm = io.get_io_bundle()
+    dataset = "ipppssoo1"
+    comm.inputs.put(f"{dataset}.tar.gz")
+    comm.messages.put([f"clean-{dataset}", f"ingested-{dataset}"])
+    error = {"Errors": [{"Key": f"inputs/{dataset}.tar.gz", "Code": "AccessDenied"}]}
+
+    with patch.object(comm.client, "delete_objects", return_value=error):
+        with pytest.raises(RuntimeError, match="AccessDenied"):
+            clean_handler.lambda_handler(conftest.get_message_event(f"clean-{dataset}"), {})
+
+    assert set(comm.messages.listl()) == {f"clean-{dataset}", f"ingested-{dataset}"}
+    clean_handler.lambda_handler(conftest.get_message_event(f"clean-{dataset}"), {})
+    assert comm.list_s3() == []
+
+
+def test_clean_multiple_datasets(s3_client):
+    comm = io.get_io_bundle()
+    datasets_to_delete = ["ipppssoo1", "wfc3_cau_0c"]
+    datasets_to_keep = "skycell-p0797x14y06"
+    for dataset in datasets_to_delete + [datasets_to_keep]:
+        comm.inputs.put(f"{dataset}.tar.gz")
+        comm.messages.put(f"ingested-{dataset}")
+
+    comm.clean(datasets_to_delete)
+
+    assert comm.inputs.listl() == [f"{datasets_to_keep}.tar.gz"]
+    assert comm.messages.listl() == [f"ingested-{datasets_to_keep}"]
 
 
 def test_clean_single_dataset(s3_client):
