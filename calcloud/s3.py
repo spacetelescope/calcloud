@@ -32,6 +32,7 @@ __all__ = [
     "get_object",
     "put_object",
     "delete_object",
+    "delete_objects",
     "move_object",
     "copy_object",
     "get_default_client",
@@ -266,8 +267,8 @@ def list_objects(s3_prefix, client=None, max_objects=MAX_LIST_OBJECTS):
         e.g. s3://hstdp/messages/dataset-processed
     client : get_default_client()
         Optional boto3 s3 client to re-use for multiple files.
-    max_objects : int
-        Max number of S3 objects to return.
+    max_objects : int or None
+        Max number of S3 objects to return, or None for no limit.
 
     Iterates
     ------
@@ -278,7 +279,9 @@ def list_objects(s3_prefix, client=None, max_objects=MAX_LIST_OBJECTS):
     logger.debug("s3.list_objects %s %s", s3_prefix, max_objects)
     client, bucket_name, prefix = _s3_setup(client, s3_prefix)
     paginator = client.get_paginator("list_objects_v2")
-    config = {"MaxItems": max_objects, "PageSize": 1000}
+    config = {"PageSize": 1000}
+    if max_objects is not None:
+        config["MaxItems"] = max_objects
     for page in paginator.paginate(Bucket=bucket_name, Prefix=prefix, PaginationConfig=config):
         for result in page.get("Contents", []):
             if result["Key"]:
@@ -341,6 +344,36 @@ def delete_object(s3_filepath, client=None):
     logger.debug("s3.delete_object %s", s3_filepath)
     client, bucket_name, object_name = _s3_setup(client, s3_filepath)
     return client.delete_object(Bucket=bucket_name, Key=object_name)
+
+
+def delete_objects(s3_filepaths, client=None):
+    """Delete S3 objects in batches of up to 1000."""
+    client = client or get_default_client()
+    bucket_name = None
+    object_keys = []
+
+    def delete_batch(bucket, keys):
+        response = client.delete_objects(
+            Bucket=bucket,
+            Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True},
+        )
+        errors = response.get("Errors", [])
+        if errors:
+            raise RuntimeError(f"S3 failed to delete objects: {errors}")
+
+    for s3_filepath in s3_filepaths:
+        current_bucket, object_key = s3_split_path(s3_filepath)
+        if object_keys and current_bucket != bucket_name:
+            delete_batch(bucket_name, object_keys)
+            object_keys = []
+        bucket_name = current_bucket
+        object_keys.append(object_key)
+        if len(object_keys) == 1000:
+            delete_batch(bucket_name, object_keys)
+            object_keys = []
+
+    if object_keys:
+        delete_batch(bucket_name, object_keys)
 
 
 def parse_s3_event(event):

@@ -821,6 +821,9 @@ class IoBundle:
         3. "all"
 
         """
+        if ids == "all":
+            self.clean_all()
+            return
         if isinstance(ids, str):
             ids = [ids]
         for id in ids:
@@ -830,6 +833,16 @@ class IoBundle:
                 self.control.delete(id)  # Memory model inputs
             with log.trap_exception():
                 self.inputs.delete(id)  # Input tarballs
+
+    def clean_all(self):
+        """Delete all objects under the inputs, outputs, control, and messages prefixes."""
+        paths = (
+            path
+            for branch in (self.inputs, self.outputs, self.control, self.messages)
+            for path in s3.list_objects(branch.s3_path + "/", client=self.client, max_objects=None)
+            if path != branch.s3_path + "/"
+        )
+        s3.delete_objects(paths, client=self.client)
 
     def ids(self, prefixes="all"):
         """Return the id associated with every object in any branch of this comm
